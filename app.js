@@ -6,7 +6,7 @@ const STAFF_KEY='book-capture-last-staff';
 try{staff.value=localStorage.getItem(STAFF_KEY)||''}catch(e){}
 staff.addEventListener('input',()=>{try{localStorage.setItem(STAFF_KEY,staff.value)}catch(e){}});
 
-function openDB(){return new Promise((ok,no)=>{const r=indexedDB.open(DB,DB_VERSION);r.onupgradeneeded=()=>{if(!r.result.objectStoreNames.contains(STORE))r.result.createObjectStore(STORE,{keyPath:'id'})};r.onsuccess=()=>{db=r.result;ok()};r.onerror=()=>no(r.error)})}
+function openDB(){return new Promise((ok,no)=>{const r=indexedDB.open(DB,DB_VERSION);r.onupgradeneeded=()=>{if(!r.result.objectStoreNames.contains(STORE))r.result.createObjectStore(STORE,{keyPath:'id'})};r.onsuccess=()=>{db=r.result;ok(r.result)};r.onerror=()=>no(r.error)})}
 function store(mode='readonly'){return db.transaction(STORE,mode).objectStore(STORE)}
 function getJob(id){return new Promise((ok,no)=>{const r=store().get(id);r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)})}
 function putJob(x){return new Promise((ok,no)=>{const r=store('readwrite').put(x);r.onsuccess=()=>ok();r.onerror=()=>no(r.error)})}
@@ -62,6 +62,28 @@ $('loadBook').onclick=loadJob;
 $('newBook').onclick=()=>{book.value='';area.value='';photos=[];currentId='';render();$('saveStatus').textContent='新しい冊子の情報を入力してください。担当者名は前回の入力を引き継ぎます。'};
 [book,area,staff].forEach(el=>el.addEventListener('change',async()=>{if(jobId()&&jobId()===currentId)await persist('撮影中')}));
 $('clear').onclick=async()=>{if(!jobId())return;if(confirm('この冊子の写真をすべて削除しますか？')){photos=[];await persist('撮影中');render()}};
+
+$('deleteAll').onclick=async()=>{
+ try{
+  const all=await getAll();
+  const total=all.reduce((n,j)=>n+(j.photos?.length||0),0);
+  if(!all.length){alert('削除する保存済み冊子はありません。');return}
+  const typed=prompt(`保存済みの全冊子を削除します。\n対象：${all.length}冊・${total}枚\n\nPCへの転送・保存確認が済んでいる場合のみ、\n「全件削除」と入力してください。`);
+  if(typed!=='全件削除'){alert('削除を中止しました。');return}
+  await new Promise((resolve,reject)=>{
+   const tx=db.transaction(STORE,'readwrite');
+   tx.objectStore(STORE).clear();
+   tx.oncomplete=()=>resolve();
+   tx.onerror=()=>reject(tx.error||new Error('削除に失敗しました'));
+   tx.onabort=()=>reject(tx.error||new Error('削除が中止されました'));
+  });
+  photos=[];currentId='';book.value='';area.value='';render();
+  $('saveStatus').textContent='保存済み冊子を全件削除しました。担当者名は保持しています。';
+  await renderBooks();
+  alert(`削除しました。\n${all.length}冊・${total}枚\n担当者名は保持されています。`);
+ }catch(e){alert('一括削除に失敗しました：'+e.message)}
+};
+
 $('save').onclick=async()=>{
  if(!jobId()||!area.value.trim()||!staff.value.trim()){alert('冊子番号・大字小字・撮影担当者を入力してください');return}
  if(!photos.length){alert('写真を1枚以上撮影してください');return}
