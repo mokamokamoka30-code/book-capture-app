@@ -3,7 +3,7 @@ let db, photos=[], currentId='';
 const $=id=>document.getElementById(id);
 const book=$('book'), area=$('area'), staff=$('staff'), thumbs=$('thumbs');
 
-function openDB(){return new Promise((ok,no)=>{const r=indexedDB.open(DB,DB_VERSION);r.onupgradeneeded=()=>{if(!r.result.objectStoreNames.contains(STORE))r.result.createObjectStore(STORE,{keyPath:'id'})};r.onsuccess=()=>{db=r.result;ok()};r.onerror=()=>no(r.error)})}
+function openDB(){return new Promise((ok,no)=>{const r=indexedDB.open(DB,DB_VERSION);r.onupgradeneeded=()=>{if(!r.result.objectStoreNames.contains(STORE))r.result.createObjectStore(STORE,{keyPath:'id'})};r.onsuccess=()=>{db=r.result;ok(r.result)};r.onerror=()=>no(r.error)})}
 function store(mode='readonly'){return db.transaction(STORE,mode).objectStore(STORE)}
 function getJob(id){return new Promise((ok,no)=>{const r=store().get(id);r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)})}
 function putJob(x){return new Promise((ok,no)=>{const r=store('readwrite').put(x);r.onsuccess=()=>ok();r.onerror=()=>no(r.error)})}
