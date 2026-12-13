@@ -2,6 +2,8 @@ const DB='book-capture-v1', STORE='jobs', DB_VERSION=1;
 let db, photos=[], currentId='';
 const $=id=>document.getElementById(id);
 const book=$('book'), area=$('area'), staff=$('staff'), thumbs=$('thumbs');
+const STAFF_KEY='book-capture-last-staff';
+try{staff.value=localStorage.getItem(STAFF_KEY)||''}catch(e){}
 
 function openDB(){return new Promise((ok,no)=>{const r=indexedDB.open(DB,DB_VERSION);r.onupgradeneeded=()=>{if(!r.result.objectStoreNames.contains(STORE))r.result.createObjectStore(STORE,{keyPath:'id'})};r.onsuccess=()=>{db=r.result;ok(r.result)};r.onerror=()=>no(r.error)})}
 function store(mode='readonly'){return db.transaction(STORE,mode).objectStore(STORE)}
@@ -56,7 +58,8 @@ async function addFiles(files){
 $('camera').onchange=async e=>{await addFiles([...e.target.files]);e.target.value=''};
 $('gallery').onchange=async e=>{await addFiles([...e.target.files]);e.target.value=''};
 $('loadBook').onclick=loadJob;
-$('newBook').onclick=()=>{book.value='';area.value='';staff.value='';photos=[];currentId='';render();$('saveStatus').textContent='新しい冊子の情報を入力してください。'};
+$('newBook').onclick=()=>{book.value='';area.value='';photos=[];currentId='';render();$('saveStatus').textContent='新しい冊子の情報を入力してください。'};
+staff.addEventListener('input',()=>{try{localStorage.setItem(STAFF_KEY,staff.value.trim())}catch(e){}});
 [book,area,staff].forEach(el=>el.addEventListener('change',async()=>{if(jobId()&&jobId()===currentId)await persist('撮影中')}));
 $('clear').onclick=async()=>{if(!jobId())return;if(confirm('この冊子の写真をすべて削除しますか？')){photos=[];await persist('撮影中');render()}};
 $('save').onclick=async()=>{
