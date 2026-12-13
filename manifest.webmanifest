@@ -1,9 +1,9 @@
 {
-  "name": "冊子撮影アプリ",
+  "name": "冊子電子化・オフライン撮影",
   "short_name": "冊子撮影",
-  "lang": "ja",
   "start_url": "./",
   "display": "standalone",
-  "background_color": "#f4f7fb",
-  "theme_color": "#155eef"
+  "background_color": "#f3f6f9",
+  "theme_color": "#173b63",
+  "lang": "ja"
 }

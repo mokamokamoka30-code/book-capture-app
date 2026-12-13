@@ -1,29 +1,89 @@
 <!doctype html>
 <html lang="ja">
 <head>
-  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <meta name="theme-color" content="#155eef"><meta name="description" content="冊子撮影・OneDrive保存アプリの試作版">
-  <link rel="manifest" href="manifest.webmanifest"><link rel="stylesheet" href="style.css">
-  <title>冊子撮影アプリ</title>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#173b63">
+<link rel="manifest" href="manifest.webmanifest">
+<title>冊子電子化・オフライン撮影</title>
+<style>
+:root{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#17212b;background:#f3f6f9}
+*{box-sizing:border-box}body{margin:0}.top{background:#173b63;color:#fff;padding:20px 18px}.top h1{font-size:21px;margin:0 0 4px}.top p{font-size:12px;margin:0;opacity:.9}
+.wrap{max-width:680px;margin:auto;padding:14px}.card{background:#fff;border:1px solid #dfe6ed;border-radius:14px;padding:15px;margin-bottom:13px}
+.label{font-weight:700;font-size:14px;display:block;margin:0 0 7px}
+input[type=text]{width:100%;font-size:16px;padding:12px;border:1px solid #c9d4df;border-radius:9px;background:white}
+button,.pick{border:0;border-radius:10px;padding:13px 14px;font-size:15px;font-weight:700;display:block;width:100%;text-align:center;cursor:pointer}
+.primary{background:#173b63;color:#fff}.secondary,.pick{background:#eaf0f6;color:#173b63}.danger{background:#fff0f0;color:#9a2525}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:9px}.muted{font-size:12px;color:#617181;line-height:1.55}
+.status{padding:10px;background:#f1f5f8;border-radius:9px;font-size:13px;line-height:1.55;white-space:pre-wrap}
+.hidden{display:none!important}.thumbs{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:12px}
+.thumb{position:relative}.thumb img{width:100%;aspect-ratio:3/4;object-fit:cover;border-radius:8px;border:1px solid #dce3ea}.thumb small{display:block;text-align:center;font-size:11px}
+.thumb button{position:absolute;right:4px;top:4px;width:28px;height:28px;padding:0;border-radius:50%;background:#fff;color:#a22}
+.row{display:flex;gap:8px;align-items:center}.row>*{flex:1}.step{font-weight:700;font-size:15px;margin-bottom:10px}
+.count{font-variant-numeric:tabular-nums;font-weight:700}.tag{display:inline-block;background:#edf2f7;border-radius:20px;padding:4px 8px;font-size:11px;margin:2px}
+.bookrow{display:flex;justify-content:space-between;gap:8px;align-items:center;padding:10px 0;border-bottom:1px solid #edf0f3}
+.bookrow:last-child{border-bottom:0}.bookname{font-weight:700;overflow-wrap:anywhere}.bookmeta{font-size:12px;color:#617181}
+.bookrow button{width:auto;padding:8px 10px;font-size:12px}.note{border-left:4px solid #c58b27;padding:9px 11px;background:#fff8e9;font-size:12px;line-height:1.55}
+.foot{text-align:center;padding:8px 16px 30px}.smallbtn{padding:9px;font-size:13px}
+</style>
 </head>
 <body>
-  <main class="wrap">
-    <header><h1>冊子撮影アプリ</h1><p>冊子ごとに写真を撮影し、OneDriveへ保存します。</p></header>
-    <section class="panel">
-      <label for="bookId">冊子番号</label>
-      <input id="bookId" type="text" placeholder="例：1737" autocomplete="off">
-      <label for="photos">撮影した写真を選択（複数可）</label>
-     <input id="photos" type="file" accept="image/*" multiple>
-      <p class="hint">iPhoneでは「写真を撮る」または写真ライブラリから選択できます。</p>
-      <div id="preview" class="preview" aria-live="polite"></div>
-      <div class="actions"><button id="login" class="secondary">Microsoftにログイン</button><button id="upload">OneDriveへ保存</button></div>
-      <p id="status" role="status" aria-live="polite">未ログインです。</p>
-    </section>
-    <section class="notice"><h2>試作版について</h2><p>現在は写真の選択とOneDriveへの保存を確認するための試作版です。文字読み取り（OCR）、赤線判定、番号の並べ替え、Excel自動作成はまだ実装されていません。</p></section>
-    <footer>業務利用前に、保存先アカウントと写真データの管理ルールを確認してください。</footer>
-  </main>
-  <script src="https://alcdn.msauth.net/browser/2.35.0/js/msal-browser.min.js"
-    integrity="sha384-PARf28kmic36Ve+O3DnUerRXFtOQ7ZDqRDGpLcbljly5/N39T2OV3kt3QsWOKeAX"
-    crossorigin="anonymous"></script>
-  <script src="app.js"></script>
+<header class="top"><h1>冊子電子化</h1><p>オフライン撮影・端末内保存版 v1.1</p></header>
+<main class="wrap">
+<section class="card">
+ <div class="step">1. 冊子情報</div>
+ <label class="label" for="book">冊子番号</label>
+ <input id="book" type="text" placeholder="例：1682" autocomplete="off">
+ <label class="label" for="area" style="margin-top:12px">大字小字</label>
+ <input id="area" type="text" placeholder="例：人形1丁目" autocomplete="off">
+ <label class="label" for="staff" style="margin-top:12px">撮影担当者</label>
+ <input id="staff" type="text" placeholder="例：担当A" autocomplete="off">
+ <p class="muted">PCに作成するフォルダ名は「冊子番号＋大字小字」です。例：1682人形1丁目</p>
+ <div class="row"><button class="secondary" id="newBook">新しい冊子</button><button class="secondary" id="loadBook">入力中の冊子を開く</button></div>
+</section>
+
+<section class="card">
+ <div class="step">2. 写真撮影</div>
+ <div class="grid2">
+  <label class="pick" for="camera">📷 カメラで撮影</label>
+  <label class="pick" for="gallery">写真を選択</label>
+ </div>
+ <input id="camera" class="hidden" type="file" accept="image/*" capture="environment">
+ <input id="gallery" class="hidden" type="file" accept="image/*" multiple>
+ <div class="row" style="margin-top:12px">
+  <div class="status">撮影ページ数<br><span class="count" id="count">0</span> 枚</div>
+  <button class="secondary smallbtn" id="clear">この冊子の写真を全削除</button>
+ </div>
+ <div id="thumbs" class="thumbs"></div>
+ <p class="muted">写真は撮影ごとにiPhone内へ保存します。撮影途中で画面を閉じても、保存済みの写真から再開できます。</p>
+</section>
+
+<section class="card">
+ <div class="step">3. この冊子を保存</div>
+ <div id="saveStatus" class="status">冊子情報を入力して撮影してください。</div>
+ <button class="primary" id="save" style="margin-top:10px">この冊子を保存</button>
+</section>
+
+<section class="card">
+ <div class="step">4. 保存済み冊子</div>
+ <div class="status" id="totalStatus">保存データを確認しています…</div>
+ <div id="bookList"></div>
+</section>
+
+<section class="card">
+ <div class="step">5. 会社に戻ったら一括転送</div>
+ <p class="muted">全冊子を、冊子名フォルダ／page_001.jpg の構成にまとめたZIPを作成します。ZIPをWindows PCの受信画面から送信すると、デスクトップのOCRフォルダに冊子別で保存できます。</p>
+ <button class="primary" id="export">全冊子をZIPに書き出す</button>
+ <div id="exportStatus" class="status" style="margin-top:10px">転送が完了するまで、iPhone内のデータは削除しないでください。</div>
+</section>
+
+<section class="card">
+ <div class="step">オフライン利用について</div>
+ <div class="note">最初にHTTPSで公開したこのアプリを、インターネット接続中にSafariで一度開いてください。画面ファイルが端末に保存された後は、電波のない場所でも撮影・保存できます。Safariの履歴やWebサイトデータを消去すると、未転送の写真が消える場合があります。</div>
+ <p class="muted">200冊・最大800枚の本番利用前に、実機で保存・アプリ再起動・ZIP書き出しをテストしてください。転送後も、PC側の写真と枚数を確認するまでiPhone内の元データを残してください。</p>
+ <button class="secondary" id="storage">端末の保存状況を確認</button>
+</section>
+</main>
+<div class="foot muted">冊子電子化アプリ オフライン版 v1.1</div>
+<script src="app.js"></script>
 </body></html>

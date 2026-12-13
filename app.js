@@ -1,162 +1,138 @@
-/* Microsoft Entra public client configuration.
-   Client ID is an application identifier, not a password or client secret. */
-const CLIENT_ID = 'd4fd61ba-0804-4158-aa15-8d1dc3a7560a';
-const AUTHORITY = 'https://login.microsoftonline.com/consumers';
-const SCOPES = ['User.Read', 'Files.ReadWrite'];
+const DB='book-capture-v1', STORE='jobs', DB_VERSION=1;
+let db, photos=[], currentId='';
+const $=id=>document.getElementById(id);
+const book=$('book'), area=$('area'), staff=$('staff'), thumbs=$('thumbs');
 
-let msalApp = null;
-let account = null;
-const $ = (id) => document.getElementById(id);
-const status = (message) => { $('status').textContent = message; };
-
-function initAuth() {
-  if (!window.msal || !window.msal.PublicClientApplication) {
-    status('Microsoft認証ライブラリを読み込めません。ページを再読み込みしてください。');
-    return;
-  }
-
-  try {
-    msalApp = new msal.PublicClientApplication({
-      auth: {
-        clientId: CLIENT_ID,
-        authority: AUTHORITY,
-        redirectUri: window.location.origin + window.location.pathname
-      },
-      cache: {
-        cacheLocation: 'sessionStorage',
-        storeAuthStateInCookie: false
-      }
-    });
-
-    msalApp.handleRedirectPromise()
-      .then((result) => {
-        account = result?.account || msalApp.getAllAccounts()[0] || null;
-        if (account) status(`ログイン済み：${account.username}`);
-        else status('未ログインです。Microsoftにログインしてください。');
-      })
-      .catch((e) => status('認証初期化エラー：' + e.message));
-  } catch (e) {
-    status('認証設定エラー：' + e.message);
-  }
+function openDB(){return new Promise((ok,no)=>{const r=indexedDB.open(DB,DB_VERSION);r.onupgradeneeded=()=>{if(!r.result.objectStoreNames.contains(STORE))r.result.createObjectStore(STORE,{keyPath:'id'})};r.onsuccess=()=>{db=r.result;ok()};r.onerror=()=>no(r.error)})}
+function store(mode='readonly'){return db.transaction(STORE,mode).objectStore(STORE)}
+function getJob(id){return new Promise((ok,no)=>{const r=store().get(id);r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)})}
+function putJob(x){return new Promise((ok,no)=>{const r=store('readwrite').put(x);r.onsuccess=()=>ok();r.onerror=()=>no(r.error)})}
+function getAll(){return new Promise((ok,no)=>{const r=store().getAll();r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)})}
+function clean(s){return String(s||'').trim().replace(/[\\/:*?"<>|]/g,'_').replace(/\s+/g,' ').replace(/[. ]+$/,'').slice(0,80)}
+function jobId(){return clean(book.value)}
+function folderName(){return clean(book.value)+clean(area.value)}
+function render(){
+ thumbs.innerHTML='';$('count').textContent=photos.length;
+ photos.forEach((blob,i)=>{const d=document.createElement('div');d.className='thumb';const im=document.createElement('img');const u=URL.createObjectURL(blob);im.src=u;im.onload=()=>URL.revokeObjectURL(u);const sm=document.createElement('small');sm.textContent=`${i+1}枚目`;const b=document.createElement('button');b.textContent='×';b.setAttribute('aria-label',`${i+1}枚目を削除`);b.onclick=async()=>{photos.splice(i,1);await persist('撮影中');render()};d.append(im,sm,b);thumbs.append(d)});
 }
-
-async function login() {
-  if (!msalApp) {
-    return status('認証の準備ができていません。ページを再読み込みしてください。');
-  }
-  try {
-    await msalApp.loginRedirect({ scopes: SCOPES });
-  } catch (e) {
-    status('ログインできませんでした：' + e.message);
-  }
+function currentRecord(state='撮影中'){return {id:jobId(),area:area.value.trim(),staff:staff.value.trim(),folder:folderName(),photos,updated:new Date().toISOString(),state}}
+async function persist(state='撮影中'){
+ if(!jobId())return;
+ const rec=currentRecord(state);await putJob(rec);
+ $('saveStatus').textContent=`端末内に保存済み：${rec.folder}／${photos.length}枚`;
 }
-
-
-async function getToken() {
-  if (!account) {
-    throw new Error('先にMicrosoftにログインしてください。');
-  }
-  try {
-    const result = await msalApp.acquireTokenSilent({
-      scopes: SCOPES,
-      account: account
-    });
-    return result.accessToken;
-  } catch (e) {
-    await msalApp.acquireTokenRedirect({
-      scopes: SCOPES,
-      account: account
-    });
-  }
+async function loadJob(){
+ const id=jobId();if(!id){alert('冊子番号を入力してください');return}
+ const j=await getJob(id);
+ if(!j){photos=[];currentId=id;render();$('saveStatus').textContent='新しい冊子です。写真を撮影してください。';return}
+ area.value=j.area||'';staff.value=j.staff||'';photos=j.photos||[];currentId=id;render();
+ $('saveStatus').textContent=`保存済みデータを再開しました：${j.folder||id}／${photos.length}枚`;
 }
-
-
-async function graph(path, token, options = {}) {
-  const response = await fetch('https://graph.microsoft.com/v1.0' + path, {
-    ...options,
-    headers: { Authorization: `Bearer ${token}`, ...(options.headers || {}) }
-  });
-  if (!response.ok) throw new Error(`${response.status} ${await response.text()}`);
-  return response.status === 204 ? null : response.json();
+async function decodeToJpeg(file){
+ let bitmap=null, source=null, revoke=null;
+ try{
+  if('createImageBitmap' in window){bitmap=await createImageBitmap(file);source=bitmap}
+  else {const u=URL.createObjectURL(file);revoke=u;source=await new Promise((res,rej)=>{const im=new Image();im.onload=()=>res(im);im.onerror=()=>rej(Error('画像を読み込めません'));im.src=u})}
+  const w=source.width,h=source.height,max=1800,scale=Math.min(1,max/Math.max(w,h));
+  const c=document.createElement('canvas');c.width=Math.max(1,Math.round(w*scale));c.height=Math.max(1,Math.round(h*scale));
+  c.getContext('2d',{alpha:false}).drawImage(source,0,0,c.width,c.height);
+  const blob=await new Promise((res,rej)=>c.toBlob(b=>b?res(b):rej(Error('JPEG変換に失敗しました')),'image/jpeg',0.84));
+  if(!blob)throw Error('JPEG変換に失敗しました');return blob;
+ }finally{if(bitmap)bitmap.close();if(revoke)URL.revokeObjectURL(revoke)}
 }
-
-async function ensureFolder(name, token) {
-  let root;
-  try {
-    root = await graph('/me/drive/root:/冊子電子化', token);
-  } catch {
-    root = await graph('/me/drive/root/children', token, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        name: '冊子電子化',
-        folder: {},
-        '@microsoft.graph.conflictBehavior': 'fail'
-      })
-    });
+async function addFiles(files){
+ if(!jobId()){alert('先に冊子番号を入力してください');return}
+ if(!area.value.trim()){alert('大字小字を入力してください');return}
+ if(!staff.value.trim()){alert('撮影担当者を入力してください');return}
+ for(const f of files){
+  if(!f.type.startsWith('image/'))continue;
+  try{
+   const jpeg=await decodeToJpeg(f);photos.push(jpeg);
+   await persist('撮影中');render();
+  }catch(e){alert(`写真を保存できませんでした：${e.message}`)}
+ }
+ $('saveStatus').textContent=`保存しました：${folderName()}／${photos.length}枚`;
+}
+$('camera').onchange=async e=>{await addFiles([...e.target.files]);e.target.value=''};
+$('gallery').onchange=async e=>{await addFiles([...e.target.files]);e.target.value=''};
+$('loadBook').onclick=loadJob;
+$('newBook').onclick=()=>{book.value='';area.value='';staff.value='';photos=[];currentId='';render();$('saveStatus').textContent='新しい冊子の情報を入力してください。'};
+[book,area,staff].forEach(el=>el.addEventListener('change',async()=>{if(jobId()&&jobId()===currentId)await persist('撮影中')}));
+$('clear').onclick=async()=>{if(!jobId())return;if(confirm('この冊子の写真をすべて削除しますか？')){photos=[];await persist('撮影中');render()}};
+$('save').onclick=async()=>{
+ if(!jobId()||!area.value.trim()||!staff.value.trim()){alert('冊子番号・大字小字・撮影担当者を入力してください');return}
+ if(!photos.length){alert('写真を1枚以上撮影してください');return}
+ await persist('撮影完了');await renderBooks();alert(`${folderName()} を端末内に保存しました。`);
+};
+async function renderBooks(){
+ const all=(await getAll()).sort((a,b)=>a.id.localeCompare(b.id,'ja'));
+ const total=all.reduce((n,j)=>n+(j.photos?.length||0),0);
+ $('totalStatus').textContent=`保存冊子数：${all.length}冊\n写真合計：${total}枚`;
+ $('bookList').innerHTML='';
+ all.forEach(j=>{
+  const row=document.createElement('div');row.className='bookrow';
+  const info=document.createElement('div');info.style.minWidth='0';
+  const name=document.createElement('div');name.className='bookname';name.textContent=j.folder||`${j.id}${j.area||''}`;
+  const meta=document.createElement('div');meta.className='bookmeta';meta.textContent=`冊子番号 ${j.id} ／ ${j.photos?.length||0}枚`;
+  info.append(name,meta);
+  const btn=document.createElement('button');btn.className='secondary';btn.textContent='開く';
+  btn.onclick=async()=>{book.value=j.id;area.value=j.area||'';staff.value=j.staff||'';await loadJob();window.scrollTo({top:0,behavior:'smooth'})};
+  row.append(info,btn);$('bookList').append(row);
+ });
+}
+function enc(s){return new TextEncoder().encode(s)}
+function u16(n){return [n&255,(n>>>8)&255]}
+function u32(n){return [n&255,(n>>>8)&255,(n>>>16)&255,(n>>>24)&255]}
+function concat(parts){const n=parts.reduce((a,b)=>a+b.length,0),o=new Uint8Array(n);let p=0;for(const x of parts){o.set(x,p);p+=x.length}return o}
+const crcTable=(()=>{const t=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=(c&1)?(0xedb88320^(c>>>1)):(c>>>1);t[n]=c>>>0}return t})();
+function crc32(b){let c=0xffffffff;for(const x of b)c=crcTable[(c^x)&255]^(c>>>8);return (c^0xffffffff)>>>0}
+async function zipStore(entries){
+ const local=[],central=[];let offset=0;
+ for(const e of entries){
+  const name=enc(e.name),data=new Uint8Array(await e.blob.arrayBuffer()),crc=crc32(data),flag=0x0800;
+  const h=new Uint8Array([...u32(0x04034b50),...u16(20),...u16(flag),...u16(0),...u16(0),...u16(0),...u32(crc),...u32(data.length),...u32(data.length),...u16(name.length),...u16(0)]);
+  local.push(h,name,data);
+  const c=new Uint8Array([...u32(0x02014b50),...u16(20),...u16(20),...u16(flag),...u16(0),...u16(0),...u16(0),...u32(crc),...u32(data.length),...u32(data.length),...u16(name.length),...u16(0),...u16(0),...u16(0),...u16(0),...u32(0),...u32(offset)]);
+  central.push(c,name);offset+=h.length+name.length+data.length;
+ }
+ const l=concat(local),c=concat(central),end=new Uint8Array([...u32(0x06054b50),...u16(0),...u16(0),...u16(entries.length),...u16(entries.length),...u32(c.length),...u32(l.length),...u16(0)]);
+ return new Blob([l,c,end],{type:'application/zip'});
+}
+$('export').onclick=async()=>{
+ const btn=$('export');btn.disabled=true;$('exportStatus').textContent='ZIPを作成しています。画面を閉じずにお待ちください。';
+ try{
+  if(jobId()&&photos.length)await persist('撮影中');
+  const all=await getAll();if(!all.length){alert('保存済みの冊子がありません');return}
+  const entries=[];
+  for(const j of all){
+   const folder=clean(j.folder||`${j.id}${j.area||''}`);
+   for(let i=0;i<(j.photos||[]).length;i++){
+    entries.push({name:`${folder}/page_${String(i+1).padStart(3,'0')}.jpg`,blob:j.photos[i]});
+   }
+   const manifest={book_id:j.id,area_name:j.area||'',staff:j.staff||'',captured_at:j.updated||'',photo_count:(j.photos||[]).length,state:j.state||'saved'};
+   entries.push({name:`${folder}/manifest.json`,blob:new Blob([JSON.stringify(manifest,null,2)],{type:'application/json'})});
   }
-
-  const safeName = name.replace(/[\\/:*?"<>|]/g, '_').trim();
-  try {
-    return await graph(`/me/drive/items/${root.id}:/${encodeURIComponent(safeName)}`, token);
-  } catch {
-    return await graph(`/me/drive/items/${root.id}/children`, token, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        name: safeName,
-        folder: {},
-        '@microsoft.graph.conflictBehavior': 'fail'
-      })
-    });
-  }
-}
-
-async function uploadFiles() {
-  const bookId = $('bookId').value.trim();
-  const files = [...$('photos').files];
-  if (!bookId) return status('冊子番号を入力してください。');
-  if (!files.length) return status('写真を選択してください。');
-
-  try {
-    status('OneDriveに接続しています…');
-    const token = await getToken();
-    const folder = await ensureFolder(bookId, token);
-
-    for (let i = 0; i < files.length; i++) {
-      const file = files[i];
-      const ext = (file.name.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '') || 'jpg';
-      const name = `${String(i + 1).padStart(3, '0')}_${new Date().toISOString().replace(/[:.]/g, '-')}.${ext}`;
-      const url = `https://graph.microsoft.com/v1.0/me/drive/items/${folder.id}:/${encodeURIComponent(name)}:/content`;
-      const res = await fetch(url, {
-        method: 'PUT',
-        headers: {
-          Authorization: `Bearer ${token}`,
-          'Content-Type': file.type || 'application/octet-stream'
-        },
-        body: file
-      });
-      if (!res.ok) throw new Error(`${file.name} の保存に失敗：${res.status} ${await res.text()}`);
-      status(`${i + 1}/${files.length} 枚保存しました…`);
-    }
-
-    status(`保存完了：OneDrive／冊子電子化／${bookId}（${files.length}枚）`);
-  } catch (e) {
-    status('保存できませんでした：' + e.message);
-  }
-}
-
-$('login').addEventListener('click', login);
-$('upload').addEventListener('click', uploadFiles);
-$('photos').addEventListener('change', () => {
-  const files = [...$('photos').files];
-  $('preview').textContent = files.length
-    ? `選択中：${files.length}枚（${files.map(f => f.name).join('、')}）`
-    : '';
-});
-
-if ('serviceWorker' in navigator) {
-  window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
-}
-
-initAuth();
+  if(!entries.length){alert('書き出す写真がありません');return}
+  const zip=await zipStore(entries),url=URL.createObjectURL(zip),a=document.createElement('a');
+  a.href=url;a.download=`冊子写真_${new Date().toISOString().slice(0,10)}.zip`;document.body.append(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),120000);
+  const count=all.reduce((n,j)=>n+(j.photos?.length||0),0);
+  $('exportStatus').textContent=`ZIP作成完了：${all.length}冊・${count}枚。iPhoneの「ファイル」アプリのダウンロード先を確認してください。転送とPC側の確認が終わるまで、iPhone内の元データは削除しないでください。`;
+ }catch(e){console.error(e);alert('ZIP作成に失敗しました：'+e.message)}
+ finally{btn.disabled=false}
+};
+$('storage').onclick=async()=>{
+ let msg='端末内データベースを使用しています。';
+ try{if(navigator.storage?.estimate){const q=await navigator.storage.estimate();msg+=`\n使用量：約${Math.round((q.usage||0)/1024/1024)}MB\n利用可能目安：約${Math.round((q.quota||0)/1024/1024)}MB`;}
+ if(navigator.storage?.persist){const p=await navigator.storage.persist();msg+=`\n永続保存の要求：${p?'許可':'未許可（Safariの管理対象）'}`;}
+ }catch(e){msg+='\n容量情報を取得できませんでした。'}
+ alert(msg);
+};
+(async()=>{
+ try{
+  db=await openDB();
+  try{if(navigator.storage?.persist)await navigator.storage.persist()}catch(e){}
+  await renderBooks();
+  if('serviceWorker'in navigator)navigator.serviceWorker.register('./sw.js').catch(e=>console.warn('SW',e));
+ }catch(e){$('totalStatus').textContent='端末内保存を開始できません：'+e.message}
+})();
