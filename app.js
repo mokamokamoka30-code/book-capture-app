@@ -4,8 +4,9 @@ const $=id=>document.getElementById(id);
 const book=$('book'), area=$('area'), staff=$('staff'), thumbs=$('thumbs');
 const STAFF_KEY='book-capture-last-staff';
 try{staff.value=localStorage.getItem(STAFF_KEY)||''}catch(e){}
+staff.addEventListener('input',()=>{try{localStorage.setItem(STAFF_KEY,staff.value)}catch(e){}});
 
-function openDB(){return new Promise((ok,no)=>{const r=indexedDB.open(DB,DB_VERSION);r.onupgradeneeded=()=>{if(!r.result.objectStoreNames.contains(STORE))r.result.createObjectStore(STORE,{keyPath:'id'})};r.onsuccess=()=>{db=r.result;ok(r.result)};r.onerror=()=>no(r.error)})}
+function openDB(){return new Promise((ok,no)=>{const r=indexedDB.open(DB,DB_VERSION);r.onupgradeneeded=()=>{if(!r.result.objectStoreNames.contains(STORE))r.result.createObjectStore(STORE,{keyPath:'id'})};r.onsuccess=()=>{db=r.result;ok()};r.onerror=()=>no(r.error)})}
 function store(mode='readonly'){return db.transaction(STORE,mode).objectStore(STORE)}
 function getJob(id){return new Promise((ok,no)=>{const r=store().get(id);r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)})}
 function putJob(x){return new Promise((ok,no)=>{const r=store('readwrite').put(x);r.onsuccess=()=>ok();r.onerror=()=>no(r.error)})}
@@ -58,8 +59,7 @@ async function addFiles(files){
 $('camera').onchange=async e=>{await addFiles([...e.target.files]);e.target.value=''};
 $('gallery').onchange=async e=>{await addFiles([...e.target.files]);e.target.value=''};
 $('loadBook').onclick=loadJob;
-$('newBook').onclick=()=>{book.value='';area.value='';photos=[];currentId='';render();$('saveStatus').textContent='新しい冊子の情報を入力してください。'};
-staff.addEventListener('input',()=>{try{localStorage.setItem(STAFF_KEY,staff.value.trim())}catch(e){}});
+$('newBook').onclick=()=>{book.value='';area.value='';photos=[];currentId='';render();$('saveStatus').textContent='新しい冊子の情報を入力してください。担当者名は前回の入力を引き継ぎます。'};
 [book,area,staff].forEach(el=>el.addEventListener('change',async()=>{if(jobId()&&jobId()===currentId)await persist('撮影中')}));
 $('clear').onclick=async()=>{if(!jobId())return;if(confirm('この冊子の写真をすべて削除しますか？')){photos=[];await persist('撮影中');render()}};
 $('save').onclick=async()=>{
