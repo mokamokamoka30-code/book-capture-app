@@ -100,11 +100,38 @@ async function renderBooks(){
   const name=document.createElement('div');name.className='bookname';name.textContent=j.folder||`${j.id}${j.area||''}`;
   const meta=document.createElement('div');meta.className='bookmeta';meta.textContent=`冊子番号 ${j.id} ／ ${j.photos?.length||0}枚`;
   info.append(name,meta);
+  const actions=document.createElement('div');actions.style.display='flex';actions.style.gap='6px';
   const btn=document.createElement('button');btn.className='secondary';btn.textContent='開く';
   btn.onclick=async()=>{book.value=j.id;area.value=j.area||'';staff.value=j.staff||'';await loadJob();window.scrollTo({top:0,behavior:'smooth'})};
-  row.append(info,btn);$('bookList').append(row);
+  const exportBtn=document.createElement('button');exportBtn.className='primary';exportBtn.textContent='この冊子を保存';exportBtn.style.width='auto';exportBtn.style.padding='8px 10px';exportBtn.style.fontSize='12px';
+  exportBtn.onclick=()=>exportOneBook(j,exportBtn);
+  actions.append(btn,exportBtn);row.append(info,actions);$('bookList').append(row);
  });
 }
+
+async function exportOneBook(j,button){
+ const original=button.textContent;button.disabled=true;button.textContent='作成中…';
+ try{
+  const folder=clean(j.folder||`${j.id}${j.area||''}`);
+  const entries=[];
+  for(let i=0;i<(j.photos||[]).length;i++){
+   const photo=j.photos[i];
+   if(!(photo instanceof Blob))throw new Error(`${i+1}枚目の写真データ形式を確認できません`);
+   const ext=photo.type==='image/png'?'png':photo.type==='image/webp'?'webp':'jpg';
+   entries.push({name:`${folder}/page_${String(i+1).padStart(3,'0')}.${ext}`,blob:photo});
+  }
+  if(!entries.length)throw new Error('この冊子に写真がありません');
+  const manifest={book_id:j.id,area_name:j.area||'',staff:j.staff||'',captured_at:j.updated||'',photo_count:entries.length,state:j.state||'saved'};
+  entries.push({name:`${folder}/manifest.json`,blob:new Blob([JSON.stringify(manifest,null,2)],{type:'application/json'})});
+  const zip=await zipStore(entries);const url=URL.createObjectURL(zip);const a=document.createElement('a');
+  a.href=url;a.download=`${folder}.zip`;document.body.append(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),120000);
+  button.textContent='保存開始';
+  $('exportStatus').textContent=`${folder}：${entries.length-1}枚のZIP保存を開始しました。ファイルアプリで確認してください。元データは削除していません。`;
+ }catch(e){alert('この冊子の書き出しに失敗しました：'+e.message);button.textContent=original}
+ finally{button.disabled=false}
+}
+
 function enc(s){return new TextEncoder().encode(s)}
 function u16(n){return [n&255,(n>>>8)&255]}
 function u32(n){return [n&255,(n>>>8)&255,(n>>>16)&255,(n>>>24)&255]}
