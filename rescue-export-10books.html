@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>冊子まとめて救出</title>
+<style>
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:#f3f6f9;color:#17212b;margin:0;padding:16px}
+main{max-width:720px;margin:auto}.card{background:#fff;border:1px solid #dfe6ed;border-radius:14px;padding:16px;margin:12px 0}
+h1{font-size:20px}.status{white-space:pre-wrap;background:#eef3f7;padding:12px;border-radius:8px;line-height:1.6}
+.book{display:flex;gap:10px;align-items:center;padding:12px 0;border-bottom:1px solid #eee}
+.book input{width:22px;height:22px;flex:none}.book span{flex:1;min-width:0;overflow-wrap:anywhere}
+.toolbar{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}
+button{border:0;border-radius:9px;background:#1459a6;color:white;padding:10px 13px;font-size:14px}
+button:disabled{opacity:.45}.secondary{background:#596979}.note{font-size:13px;color:#586979;line-height:1.6}
+</style></head><body><main>
+<h1>冊子まとめて救出</h1>
+<div class="card"><b>読み取り専用</b><p class="note">冊子を最大10冊選び、1つのZIPにまとめます。元データの追加・変更・削除はしません。</p>
+<div id="status" class="status">保存領域を確認しています…</div>
+<div class="toolbar"><button id="select10" class="secondary">先頭から10冊選択</button><button id="clear" class="secondary">選択解除</button><button id="export">選択した冊子をまとめてZIP保存</button></div>
+<div id="selected" class="note">選択：0冊</div></div>
+<div class="card"><b>冊子一覧（最大10冊ずつ）</b><div id="list">読み込み中…</div></div>
+<script>
+(async()=>{
+ const DB='book-capture-v1',STORE='jobs',MAX_BOOKS=10,MAX_BYTES=60*1024*1024;
+ const status=document.getElementById('status'),list=document.getElementById('list'),selected=document.getElementById('selected');
+ let db=null,items=[],checks=[];
+ const clean=s=>String(s||'冊子').trim().replace(/[\\/:*?"<>|]/g,'_').replace(/\s+/g,' ').replace(/[. ]+$/,'').slice(0,80)||'冊子';
+ const update=()=>{
+  const n=checks.filter(x=>x.checked).length;
+  selected.textContent=`選択：${n}冊（上限${MAX_BOOKS}冊）`;
+  document.getElementById('export').disabled=n===0||n>MAX_BOOKS;
+ };
+ try{
+  db=await new Promise((resolve,reject)=>{
+   let aborted=false;const r=indexedDB.open(DB);
+   r.onupgradeneeded=()=>{aborted=true;try{r.transaction.abort()}catch(e){}};
+   r.onsuccess=()=>resolve(r.result);
+   r.onerror=()=>reject(new Error(aborted?'この保存領域に既存DBがありません':(r.error?.message||'DBを開けません')));
+   r.onblocked=()=>reject(new Error('別の画面が保存領域を使用中です'));
+  });
+  if(!db.objectStoreNames.contains(STORE))throw new Error('既存の保存先 jobs がありません');
+  items=await new Promise((resolve,reject)=>{
+   const tx=db.transaction(STORE,'readonly'),r=tx.objectStore(STORE).openCursor(),a=[];
+   r.onsuccess=()=>{const c=r.result;if(!c){resolve(a);return}
+    const j=c.value;a.push({id:j.id,folder:j.folder||`${j.id||''}${j.area||''}`,count:Array.isArray(j.photos)?j.photos.length:0});c.continue()};
+   r.onerror=()=>reject(r.error||new Error('一覧を読めません'));
+  });
+  const total=items.reduce((n,x)=>n+x.count,0);
+  status.textContent=`読み取り成功\n冊子数：${items.length}冊\n写真合計：${total}枚\n\n先頭から10冊ずつ、または必要な冊子を選択してZIP保存してください。`;
+  list.textContent='';
+  items.forEach((item,i)=>{
+   const row=document.createElement('label');row.className='book';
+   const cb=document.createElement('input');cb.type='checkbox';cb.value=String(i);
+   cb.addEventListener('change',()=>{
+    if(cb.checked&&checks.filter(x=>x.checked).length>MAX_BOOKS){cb.checked=false;status.textContent='一度に選べるのは10冊までです。';}
+    update();
+   });
+   const name=document.createElement('span');name.textContent=`${item.folder} ／ ${item.count}枚`;
+   row.append(cb,name);list.appendChild(row);checks.push(cb);
+  });
+  update();
+  document.getElementById('select10').onclick=()=>{checks.forEach((c,i)=>c.checked=i<MAX_BOOKS);update();status.textContent='先頭の10冊を選択しました。';};
+  document.getElementById('clear').onclick=()=>{checks.forEach(c=>c.checked=false);update();};
+  document.getElementById('export').onclick=async()=>{
+   const chosen=checks.map((c,i)=>c.checked?items[i]:null).filter(Boolean);
+   if(!chosen.length||chosen.length>MAX_BOOKS)return;
+   const button=document.getElementById('export');button.disabled=true;
+   try{
+    status.textContent=`${chosen.length}冊の写真を確認しています…`;
+    const entries=[];let bytes=0,photoCount=0;
+    for(const item of chosen){
+     const job=await new Promise((resolve,reject)=>{
+      const tx=db.transaction(STORE,'readonly'),r=tx.objectStore(STORE).get(item.id);
+      r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error||new Error('冊子を読めません'));
+     });
+     if(!job||!Array.isArray(job.photos)||!job.photos.length)throw new Error(`${item.folder} の写真データがありません`);
+     const folder=clean(job.folder||`${job.id}${job.area||''}`);
+     for(let i=0;i<job.photos.length;i++){
+      const blob=job.photos[i];
+      if(!(blob instanceof Blob))throw new Error(`${item.folder} の${i+1}枚目が画像データではありません`);
+      bytes+=blob.size;if(bytes>MAX_BYTES)throw new Error('選択した写真の合計が60MBを超えました。冊数を減らして再実行してください。');
+      const ext=blob.type==='image/png'?'png':blob.type==='image/webp'?'webp':'jpg';
+      entries.push({name:`${folder}/page_${String(i+1).padStart(3,'0')}.${ext}`,blob});
+     }
+     photoCount+=job.photos.length;
+     const manifest={book_id:job.id,area_name:job.area||'',staff:job.staff||'',folder:job.folder||folder,captured_at:job.updated||'',photo_count:job.photos.length,state:job.state||'saved'};
+     entries.push({name:`${folder}/manifest.json`,blob:new Blob([JSON.stringify(manifest,null,2)],{type:'application/json'})});
+    }
+    status.textContent=`${chosen.length}冊・${photoCount}枚をZIPにまとめています…`;
+    const zip=await zipStore(entries),url=URL.createObjectURL(zip);
+    const a=document.createElement('a');a.href=url;a.download=`冊子救出_${chosen.length}冊_${new Date().toISOString().slice(0,10)}.zip`;
+    document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),120000);
+    status.textContent=`ZIP作成処理が完了しました\n冊子：${chosen.length}冊\n写真：${photoCount}枚\n写真データ合計：約${(bytes/1024/1024).toFixed(1)}MB\n\n「ファイル」アプリにZIPが保存されたか確認してください。保存確認後に次の10冊へ進んでください。元データは削除しません。`;
+   }catch(e){status.textContent=`書き出し失敗：${e.message}\n元データは変更していません。`}
+   finally{button.disabled=false;update();}
+  };
+ }catch(e){status.textContent=`確認できません：${e.message}\n元データは変更していません。`}
+})();
+function enc(s){return new TextEncoder().encode(s)}
+function u16(n){return [n&255,(n>>>8)&255]}
+function u32(n){return [n&255,(n>>>8)&255,(n>>>16)&255,(n>>>24)&255]}
+function concat(parts){const n=parts.reduce((a,b)=>a+b.length,0),o=new Uint8Array(n);let p=0;for(const x of parts){o.set(x,p);p+=x.length}return o}
+const crcTable=(()=>{const t=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=(c&1)?(0xedb88320^(c>>>1)):(c>>>1);t[n]=c>>>0}return t})();
+function crc32(b){let c=0xffffffff;for(const x of b)c=crcTable[(c^x)&255]^(c>>>8);return (c^0xffffffff)>>>0}
+async function zipStore(entries){
+ const local=[],central=[];let offset=0;
+ for(const e of entries){
+  const name=enc(e.name),data=new Uint8Array(await e.blob.arrayBuffer()),crc=crc32(data),flag=0x0800;
+  const h=new Uint8Array([...u32(0x04034b50),...u16(20),...u16(flag),...u16(0),...u16(0),...u16(0),...u32(crc),...u32(data.length),...u32(data.length),...u16(name.length),...u16(0)]);
+  local.push(h,name,data);
+  const c=new Uint8Array([...u32(0x02014b50),...u16(20),...u16(20),...u16(flag),...u16(0),...u16(0),...u16(0),...u32(crc),...u32(data.length),...u32(data.length),...u16(name.length),...u16(0),...u16(0),...u16(0),...u16(0),...u32(0),...u32(offset)]);
+  central.push(c,name);offset+=h.length+name.length+data.length;
+ }
+ const l=concat(local),c=concat(central),end=new Uint8Array([...u32(0x06054b50),...u16(0),...u16(0),...u16(entries.length),...u16(entries.length),...u32(c.length),...u32(l.length),...u16(0)]);
+ return new Blob([l,c,end],{type:'application/zip'});
+}
+
+
+</script></main></body></html>
